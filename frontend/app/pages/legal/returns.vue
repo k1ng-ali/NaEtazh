@@ -2,10 +2,14 @@
 import LegalDocument from '~/features/legal/components/LegalDocument.vue'
 import { useShopPhone } from '~/features/legal/useShopPhone'
 import { SELLER } from '~/shared/lib/legal'
+import { useSeo } from '~/shared/lib/seo'
 
 const phone = await useShopPhone()
 
-useHead({ title: `Доставка, оплата и возврат | ${SELLER.shopName}` })
+useSeo({
+  title: `Доставка, оплата и возврат | ${SELLER.shopName}`,
+  description: 'Доставка стройматериалов по Москве и подъём в квартиру, оплата при получении, обмен и возврат товара.',
+})
 </script>
 
 <template>

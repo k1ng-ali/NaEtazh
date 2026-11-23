@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import LegalDocument from '~/features/legal/components/LegalDocument.vue'
 import { SELLER } from '~/shared/lib/legal'
+import { useSeo } from '~/shared/lib/seo'
 
-useHead({ title: `Политика обработки персональных данных | ${SELLER.shopName}` })
+useSeo({
+  title: `Политика обработки персональных данных | ${SELLER.shopName}`,
+  description: `Какие данные собирает интернет-магазин «${SELLER.shopName}», зачем и как их защищает.`,
+})
 </script>
 
 <template>

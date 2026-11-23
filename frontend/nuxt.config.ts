@@ -1,3 +1,5 @@
+const NOINDEX = { 'X-Robots-Tag': 'noindex, nofollow' }
+
 export default defineNuxtConfig({
   compatibilityDate: '2026-11-01',
   modules: ['@pinia/nuxt'],
@@ -7,19 +9,22 @@ export default defineNuxtConfig({
   typescript: {
     strict: true,
   },
-  // Админке не нужен серверный рендеринг: токен живёт только в браузере
+  // Админке не нужен серверный рендеринг: токен живёт только в браузере.
+  // Служебные страницы закрыты от поисковиков заголовком X-Robots-Tag
   routeRules: {
     // Кабинеты сотрудников: токен живёт только в браузере
-    '/login': { ssr: false },
-    '/admin': { ssr: false },
-    '/admin/**': { ssr: false },
-    '/manager/**': { ssr: false },
-    '/courier': { ssr: false },
-    '/courier/**': { ssr: false },
+    '/login': { ssr: false, headers: NOINDEX },
+    '/admin': { ssr: false, headers: NOINDEX },
+    '/admin/**': { ssr: false, headers: NOINDEX },
+    '/manager/**': { ssr: false, headers: NOINDEX },
+    '/courier': { ssr: false, headers: NOINDEX },
+    '/courier/**': { ssr: false, headers: NOINDEX },
     // Корзина и корпус живут в localStorage, на сервере их нет
-    '/cart': { ssr: false },
-    '/checkout': { ssr: false },
-    '/k/**': { ssr: false },
+    '/cart': { ssr: false, headers: NOINDEX },
+    '/checkout': { ssr: false, headers: NOINDEX },
+    '/k/**': { ssr: false, headers: NOINDEX },
+    // Статус заказа по личной ссылке покупателя
+    '/order/**': { headers: NOINDEX },
   },
   runtimeConfig: {
     // NUXT_API_INTERNAL_URL: адрес API для серверного рендеринга
@@ -29,8 +34,12 @@ export default defineNuxtConfig({
       apiUrl: 'http://localhost:8000/api/v1',
       // NUXT_PUBLIC_MEDIA_URL: откуда брать загруженные фото, на сервере пусто (тот же домен)
       mediaUrl: 'http://localhost:8000',
-      // NUXT_PUBLIC_SITE_URL: адрес сайта для QR-кодов корпусов
+      // NUXT_PUBLIC_SITE_URL: адрес сайта для QR-кодов корпусов, canonical и sitemap.xml
       siteUrl: 'http://localhost:3000',
+      // NUXT_PUBLIC_YANDEX_VERIFICATION / NUXT_PUBLIC_GOOGLE_VERIFICATION: коды подтверждения
+      // из Яндекс Вебмастера и Google Search Console, пусто — тег не выводим
+      yandexVerification: '',
+      googleVerification: '',
       // NUXT_PUBLIC_METRIKA_ID: номер счётчика Яндекс Метрики, пусто — Метрика выключена
       metrikaId: '',
     },

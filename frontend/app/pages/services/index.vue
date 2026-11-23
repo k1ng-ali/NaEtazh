@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { PRICE_ON_CALL, telHref, useServicesApi } from '~/features/services/api'
+import { useSeo } from '~/shared/lib/seo'
 
 const api = useServicesApi()
 const [{ data: services, error }, { data: contacts }] = await Promise.all([
@@ -7,7 +8,12 @@ const [{ data: services, error }, { data: contacts }] = await Promise.all([
   useAsyncData('shop-contacts', () => api.getContacts()),
 ])
 
-useHead({ title: 'Услуги | Строй База' })
+useSeo({
+  title: 'Услуги в Москве — заказать онлайн | Строй База',
+  description: () =>
+    `${services.value?.map((service) => service.name).join(', ') || 'Услуги магазина'}. Оставьте заявку — менеджер перезвонит, уточнит объём и назовёт цену.`,
+  path: '/services',
+})
 </script>
 
 <template>

@@ -3,6 +3,8 @@ import PhoneInput from '~/shared/ui/PhoneInput.vue'
 import { computed, reactive, ref } from 'vue'
 import { useLocationStore } from '~/features/location/store'
 import { PRICE_ON_CALL, telHref, useServicesApi } from '~/features/services/api'
+import { SELLER } from '~/shared/lib/legal'
+import { useAbsoluteUrl, useJsonLd, useSeo } from '~/shared/lib/seo'
 
 const route = useRoute()
 const api = useServicesApi()
@@ -14,7 +16,26 @@ if (error.value) {
   throw createError({ statusCode: 404, statusMessage: 'Услуга не найдена', fatal: true })
 }
 
-useHead({ title: () => `${service.value?.name ?? 'Услуга'} | Строй База` })
+const absolute = useAbsoluteUrl()
+useSeo({
+  title: () => `${service.value?.name ?? 'Услуга'} в Москве — заказать | Строй База`,
+  description: () =>
+    service.value?.description || service.value?.summary || `${service.value?.name ?? 'Услуга'} в Москве. Оставьте заявку — менеджер перезвонит и назовёт цену.`,
+  path: () => `/services/${slug.value}`,
+})
+useJsonLd(() =>
+  service.value
+    ? {
+        '@context': 'https://schema.org',
+        '@type': 'Service',
+        name: service.value.name,
+        description: service.value.description || service.value.summary || undefined,
+        url: absolute(`/services/${service.value.slug}`),
+        areaServed: { '@type': 'City', name: SELLER.city },
+        provider: { '@type': 'HardwareStore', name: SELLER.shopName, url: absolute('/') },
+      }
+    : null,
+)
 
 const form = reactive({
   name: '',

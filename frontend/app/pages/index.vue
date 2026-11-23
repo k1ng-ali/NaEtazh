@@ -2,8 +2,11 @@
 import { computed } from 'vue'
 import CatalogSearch from '~/features/catalog/components/CatalogSearch.vue'
 import { useCatalogApi } from '~/features/catalog/api'
+import { useShopPhone } from '~/features/legal/useShopPhone'
 import { useServicesApi } from '~/features/services/api'
+import { SELLER } from '~/shared/lib/legal'
 import { useMediaUrl } from '~/shared/lib/media'
+import { useAbsoluteUrl, useJsonLd, useSeo } from '~/shared/lib/seo'
 
 const api = useCatalogApi()
 const mediaUrl = useMediaUrl()
@@ -14,6 +17,51 @@ const categories = computed(() => allCategories.value?.filter((category) => cate
 // Услуги не должны ломать главную: при ошибке блок просто не показываем
 const servicesApi = useServicesApi()
 const { data: services } = await useAsyncData('home-services', () => servicesApi.listServices())
+const ordersPhone = await useShopPhone()
+
+const absolute = useAbsoluteUrl()
+useSeo({
+  title: 'Строй База — стройматериалы с доставкой и подъёмом в квартиру в Москве',
+  description: () => {
+    const list = categories.value.slice(0, 3).map((category) => category.name.toLowerCase())
+    return `Интернет-магазин строительных материалов в Москве${list.length ? `: ${list.join(', ')}` : ''}. Доставка по Москве, подъём на этаж, оплата при получении.`
+  },
+  path: '/',
+})
+
+useJsonLd(() => ({
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'HardwareStore',
+      '@id': absolute('/#store'),
+      name: SELLER.shopName,
+      url: absolute('/'),
+      logo: absolute('/apple-touch-icon.png'),
+      image: absolute('/og-image.png'),
+      telephone: ordersPhone.value,
+      email: SELLER.email,
+      priceRange: '₽',
+      currenciesAccepted: 'RUB',
+      paymentAccepted: 'Наличные',
+      areaServed: { '@type': 'City', name: SELLER.city },
+      address: { '@type': 'PostalAddress', addressLocality: SELLER.city, addressCountry: 'RU' },
+    },
+    {
+      '@type': 'WebSite',
+      '@id': absolute('/#website'),
+      name: SELLER.shopName,
+      url: absolute('/'),
+      inLanguage: 'ru',
+      publisher: { '@id': absolute('/#store') },
+      potentialAction: {
+        '@type': 'SearchAction',
+        target: { '@type': 'EntryPoint', urlTemplate: `${absolute('/catalog')}?search={search_term_string}` },
+        'query-input': 'required name=search_term_string',
+      },
+    },
+  ],
+}))
 </script>
 
 <template>

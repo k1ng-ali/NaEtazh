@@ -6,6 +6,8 @@ import CatalogSearch from '~/features/catalog/components/CatalogSearch.vue'
 import ProductCard from '~/features/catalog/components/ProductCard.vue'
 import { useCatalogApi } from '~/features/catalog/api'
 import type { Product } from '~/features/catalog/types'
+import { useMediaUrl } from '~/shared/lib/media'
+import { useAbsoluteUrl, useJsonLd, useSeo } from '~/shared/lib/seo'
 
 const PAGE_SIZE = 48
 
@@ -13,6 +15,7 @@ const route = useRoute()
 const api = useCatalogApi()
 const cart = useCartStore()
 const addToCart = useAddToCart()
+const mediaUrl = useMediaUrl()
 
 const queryValue = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
 const category = computed(() => queryValue(route.query.category))
@@ -72,7 +75,47 @@ onMounted(() => {
   isMounted.value = true
 })
 
-useHead({ title: () => `${current.value?.name ?? 'Каталог'} | Строй База` })
+const absolute = useAbsoluteUrl()
+const canonicalPath = computed(() => (current.value ? `/catalog?category=${current.value.slug}` : '/catalog'))
+const sectionNames = computed(() =>
+  (current.value ? subcategories.value.filter((item) => item.id !== current.value?.id) : (categories.value ?? []).filter((item) => item.parent_id === null))
+    .slice(0, 6)
+    .map((item) => item.name.toLowerCase()),
+)
+
+useSeo({
+  title: () =>
+    current.value
+      ? `${current.value.name} — купить в Москве с доставкой | Строй База`
+      : 'Каталог строительных материалов с доставкой по Москве | Строй База',
+  description: () => {
+    const count = data.value?.total ? ` ${data.value.total} товаров в наличии.` : ''
+    const list = sectionNames.value.length ? ` ${sectionNames.value.join(', ')}.` : ''
+    return current.value
+      ? `${current.value.name} в интернет-магазине «Строй База»: цены, фото, наличие.${count} Доставка по Москве, подъём в квартиру, оплата при получении.`
+      : `Строительные материалы и инструмент в Москве.${list}${count} Доставка и подъём в квартиру, оплата при получении.`
+  },
+  path: canonicalPath,
+  image: () => (current.value?.image ? mediaUrl(current.value.image) : null),
+  // Выдачу поиска и несуществующие разделы не индексируем
+  noindex: () => Boolean(search.value) || (Boolean(category.value) && !current.value),
+})
+
+useJsonLd(() =>
+  current.value
+    ? {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { name: 'Каталог', url: absolute('/catalog') },
+          ...(section.value && section.value.id !== current.value.id
+            ? [{ name: section.value.name, url: absolute(`/catalog?category=${section.value.slug}`) }]
+            : []),
+          { name: current.value.name, url: absolute(canonicalPath.value) },
+        ].map((item, index) => ({ '@type': 'ListItem', position: index + 1, name: item.name, item: item.url })),
+      }
+    : null,
+)
 </script>
 
 <template>

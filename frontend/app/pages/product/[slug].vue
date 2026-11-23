@@ -6,7 +6,9 @@ import { useAddToCart } from '~/features/cart/useAddToCart'
 import { useCatalogApi } from '~/features/catalog/api'
 import { AVAILABILITY } from '~/features/checkout/labels'
 import { formatPrice, formatQuantity } from '~/shared/lib/format'
+import { SELLER } from '~/shared/lib/legal'
 import { useMediaUrl } from '~/shared/lib/media'
+import { useAbsoluteUrl, useJsonLd, useSeo } from '~/shared/lib/seo'
 
 const route = useRoute()
 const api = useCatalogApi()
@@ -35,15 +37,89 @@ function add() {
   justAdded.value = true
 }
 
-useHead(() => ({
-  title: product.value ? `${product.value.name} | Строй База` : 'Строй База',
-  meta: [{ name: 'description', content: product.value?.description?.slice(0, 160) ?? product.value?.name ?? '' }],
-}))
+const { data: categories } = await useAsyncData('catalog-categories', () => api.listCategories())
+// Цепочка разделов для хлебных крошек: раздел → подраздел
+const trail = computed(() => {
+  const list = categories.value ?? []
+  const chain: typeof list = []
+  let current = list.find((item) => item.id === product.value?.category_id)
+  while (current && chain.length < 5) {
+    chain.unshift(current)
+    const parentId = current.parent_id
+    current = parentId === null ? undefined : list.find((item) => item.id === parentId)
+  }
+  return chain
+})
+
+const absolute = useAbsoluteUrl()
+const seoDescription = computed(() => {
+  if (!product.value) return ''
+  if (product.value.description) return product.value.description
+  const category = trail.value.at(-1)?.name
+  return `${product.value.name} — ${formatPrice(product.value.price)} за ${product.value.unit}.${category ? ` ${category}` : ''} с доставкой по Москве и подъёмом в квартиру. Оплата при получении.`
+})
+
+useSeo({
+  title: () => (product.value ? `${product.value.name} — купить в Москве | Строй База` : 'Строй База'),
+  description: seoDescription,
+  path: () => `/product/${slug.value}`,
+  image: () => images.value[0],
+})
+
+const SCHEMA_AVAILABILITY = {
+  in_stock: 'https://schema.org/InStock',
+  on_order: 'https://schema.org/PreOrder',
+  unavailable: 'https://schema.org/OutOfStock',
+} as const
+
+useJsonLd(() => {
+  if (!product.value) return null
+  const url = absolute(`/product/${product.value.slug}`)
+  const brand = product.value.attributes['Бренд']
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'Product',
+        name: product.value.name,
+        sku: product.value.sku,
+        url,
+        description: seoDescription.value,
+        image: images.value.map(absolute),
+        ...(typeof brand === 'string' && brand ? { brand: { '@type': 'Brand', name: brand } } : {}),
+        ...(trail.value.length ? { category: trail.value.map((item) => item.name).join(' / ') } : {}),
+        offers: {
+          '@type': 'Offer',
+          url,
+          price: Number(product.value.price).toFixed(2),
+          priceCurrency: 'RUB',
+          availability: SCHEMA_AVAILABILITY[product.value.availability],
+          itemCondition: 'https://schema.org/NewCondition',
+          seller: { '@type': 'Organization', name: SELLER.shopName },
+        },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { name: 'Каталог', url: absolute('/catalog') },
+          ...trail.value.map((item) => ({ name: item.name, url: absolute(`/catalog?category=${item.slug}`) })),
+          { name: product.value.name, url },
+        ].map((item, index) => ({ '@type': 'ListItem', position: index + 1, name: item.name, item: item.url })),
+      },
+    ],
+  }
+})
 </script>
 
 <template>
   <div v-if="product" class="container product">
-    <NuxtLink to="/catalog" class="muted product__back">← Каталог</NuxtLink>
+    <nav class="product__crumbs" aria-label="Разделы каталога">
+      <NuxtLink to="/catalog" class="muted">Каталог</NuxtLink>
+      <template v-for="item in trail" :key="item.id">
+        <span class="muted" aria-hidden="true">›</span>
+        <NuxtLink :to="{ path: '/catalog', query: { category: item.slug } }" class="muted">{{ item.name }}</NuxtLink>
+      </template>
+    </nav>
 
     <div class="product__layout">
       <section class="product__gallery">
@@ -113,8 +189,12 @@ useHead(() => ({
   flex-direction: column;
   gap: 16px;
 
-  &__back {
-    align-self: flex-start;
+  &__crumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    font-size: 14px;
   }
 
   &__layout {
