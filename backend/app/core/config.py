@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     # Уведомления менеджеру о новых заказах, пусто — не отправляем
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_CHAT_ID: str = ""
+    # Прокси Bot API: с российского сервера api.telegram.org недоступен. Пусто — напрямую
+    TELEGRAM_API_URL: str = ""
     # Ключ IndexNow для быстрой индексации в Яндексе, пусто — не отправляем
     INDEXNOW_KEY: str = ""
 
