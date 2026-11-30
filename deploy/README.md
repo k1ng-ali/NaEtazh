@@ -119,6 +119,23 @@ docker compose -f docker-compose.prod.yml exec backend python -m scripts.create_
 docker compose -f docker-compose.prod.yml exec -T backend python -m scripts.sync_suppliers --photos 5000
 ```
 
+## IndexNow
+
+Сайт сам сообщает Яндексу (а через него Bing) о новых и изменённых страницах: товар или услуга
+сохранены в кабинете, импорт поставщика поменял цену или фото. Для этого в `.env` нужен
+`INDEXNOW_KEY` — 32 случайных символа:
+
+```bash
+echo "INDEXNOW_KEY=$(openssl rand -hex 16)" >> .env && sh update.sh
+```
+
+Сайт отдаёт ключ по адресу `/indexnow-key.txt`. Один раз после подключения отправить все
+страницы из sitemap.xml:
+
+```bash
+docker compose -f docker-compose.prod.yml exec -T backend python -m scripts.indexnow_submit
+```
+
 Убрать демо-данные: 100 товаров демо-каталога, 11 демо-разделов, товары `DEMO-*` и
 тестовые. Сначала проверка — скрипт только покажет, что найдёт:
 

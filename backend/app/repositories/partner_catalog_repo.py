@@ -1,5 +1,8 @@
+from datetime import datetime
+
 from sqlalchemy import func, select
 
+from app.enums.product_status import ProductStatusEnum
 from app.models.catalog import Category, Product
 from app.models.inventory import Supplier, SupplierCategory, SupplierOffer
 from app.repositories.base_repo import BaseRepository
@@ -60,3 +63,12 @@ class PartnerCatalogRepository(BaseRepository):
             .limit(limit)
         )
         return [(product, picture_url) for product, picture_url in result.all()]
+
+    async def get_published_slugs_changed_since(self, since: datetime) -> list[str]:
+        """Опубликованные товары, у которых с момента since поменялись цена, фото или описание."""
+        result = await self.db.execute(
+            select(Product.slug).where(
+                Product.status == ProductStatusEnum.published.value, Product.updated_at >= since
+            )
+        )
+        return list(result.scalars().all())

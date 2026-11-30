@@ -10,11 +10,13 @@
 import asyncio
 import logging
 import re
+from datetime import datetime
 
 import httpx
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.indexnow import product_path
 from app.core.media import MAX_UPLOAD_BYTES, InvalidImageError, compress_image, save_media
 from app.core.slug import slugify
 from app.core.yml_feed import FeedCategory
@@ -198,3 +200,7 @@ class PartnerCatalogService:
             logger.warning("Фото не скачалось: %s (%s)", url, type(exc).__name__)
             return None
         return await run_in_threadpool(save_media, compressed, "products")
+
+    async def changed_product_paths(self, since: datetime) -> list[str]:
+        """Адреса опубликованных товаров, изменённых импортом: их отправляем в IndexNow."""
+        return [product_path(slug) for slug in await self.repo.get_published_slugs_changed_since(since)]

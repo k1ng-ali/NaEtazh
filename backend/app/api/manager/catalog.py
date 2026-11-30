@@ -1,5 +1,6 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
 
+from app.core.indexnow import product_path, submit_urls
 from app.core.media import MAX_UPLOAD_BYTES
 from app.deps.auth import require_staff
 from app.deps.services import get_admin_catalog_service
@@ -18,6 +19,12 @@ from app.schemas.admin_catalog import (
 from app.services.admin_catalog_service import AdminCatalogService
 
 router = APIRouter(tags=["Manager • Catalog"], dependencies=[Depends(require_staff)])
+
+
+def notify_search(background_tasks: BackgroundTasks, product: ProductOutAdmin) -> None:
+    """Опубликованный товар изменился: просим поисковики переобойти его страницу."""
+    if product.status == ProductStatusEnum.published:
+        background_tasks.add_task(submit_urls, [product_path(product.slug)])
 
 
 # ─── Категории ────────────────────────────────────────────────────────────────
@@ -94,8 +101,14 @@ async def list_products(
 
 
 @router.post("/products/", response_model=ProductOutAdmin, status_code=status.HTTP_201_CREATED)
-async def create_product(data: ProductIn, service: AdminCatalogService = Depends(get_admin_catalog_service)):
-    return await service.create_product(data=data)
+async def create_product(
+    data: ProductIn,
+    background_tasks: BackgroundTasks,
+    service: AdminCatalogService = Depends(get_admin_catalog_service),
+):
+    product = await service.create_product(data=data)
+    notify_search(background_tasks, product)
+    return product
 
 
 @router.get("/products/{product_id}", response_model=ProductOutAdmin)
@@ -107,9 +120,12 @@ async def get_product(product_id: int, service: AdminCatalogService = Depends(ge
 async def update_product(
     product_id: int,
     data: ProductUpdate,
+    background_tasks: BackgroundTasks,
     service: AdminCatalogService = Depends(get_admin_catalog_service),
 ):
-    return await service.update_product(product_id=product_id, data=data)
+    product = await service.update_product(product_id=product_id, data=data)
+    notify_search(background_tasks, product)
+    return product
 
 
 @router.post("/products/{product_id}/images", response_model=ProductOutAdmin)

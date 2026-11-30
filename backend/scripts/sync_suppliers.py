@@ -1,5 +1,6 @@
 """
 Импорт выгрузок всех активных поставщиков и докачка фото. Запускается по расписанию раз в час.
+Изменённые товары (новые, с новой ценой или фото) отправляются в IndexNow.
 
 Запуск: python -m scripts.sync_suppliers [--photos N]
 --photos: сколько фото скачать за запуск, по умолчанию 1500. 0 — не качать.
@@ -9,10 +10,12 @@
 import argparse
 import asyncio
 import sys
+from datetime import datetime, timezone
 
 from sqlalchemy import text
 
 from app.core.database import AsyncSessionLocal
+from app.core.indexnow import is_enabled, submit_urls
 from app.services.partner_catalog_service import PartnerCatalogService
 from app.services.supplier_service import SupplierService
 
@@ -34,6 +37,9 @@ async def main(photo_limit: int) -> int:
 
 
 async def run(photo_limit: int) -> int:
+    # Время берём из базы: updated_at товаров ставит она, часы контейнера могут расходиться
+    async with AsyncSessionLocal() as db:
+        started_at: datetime = await db.scalar(text("SELECT now()")) or datetime.now(timezone.utc)
     async with AsyncSessionLocal() as db:
         results = await SupplierService(db=db).sync_all()
 
@@ -50,6 +56,13 @@ async def run(photo_limit: int) -> int:
             saved, not_loaded = await PartnerCatalogService(db=db).fill_missing_photos(limit=photo_limit)
         if saved or not_loaded:
             print(f"Фото: сохранено {saved}, не скачалось {not_loaded}")
+
+    if is_enabled():
+        async with AsyncSessionLocal() as db:
+            paths = await PartnerCatalogService(db=db).changed_product_paths(since=started_at)
+        if paths:
+            sent = await submit_urls(paths)
+            print(f"IndexNow: отправлено {sent} из {len(paths)}")
     return 1 if failed else 0
 
 

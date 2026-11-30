@@ -1,5 +1,6 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, status
 
+from app.core.indexnow import service_path, submit_urls
 from app.deps.auth import require_admin
 from app.deps.services import get_service_catalog_service
 from app.schemas.service import ShopContactsIn, ShopContactsOut, ShopServiceAdminOut, ShopServiceIn
@@ -28,15 +29,24 @@ async def set_contacts(
 
 @router.post("/", response_model=ShopServiceAdminOut, status_code=status.HTTP_201_CREATED)
 async def create_service(
-    data: ShopServiceIn, service: ServiceCatalogService = Depends(get_service_catalog_service)
+    data: ShopServiceIn,
+    background_tasks: BackgroundTasks,
+    service: ServiceCatalogService = Depends(get_service_catalog_service),
 ):
-    return await service.create_service(data=data)
+    result = await service.create_service(data=data)
+    if result.is_active:
+        background_tasks.add_task(submit_urls, [service_path(result.slug)])
+    return result
 
 
 @router.put("/{service_id}", response_model=ShopServiceAdminOut)
 async def update_service(
     service_id: int,
     data: ShopServiceIn,
+    background_tasks: BackgroundTasks,
     service: ServiceCatalogService = Depends(get_service_catalog_service),
 ):
-    return await service.update_service(service_id=service_id, data=data)
+    result = await service.update_service(service_id=service_id, data=data)
+    if result.is_active:
+        background_tasks.add_task(submit_urls, [service_path(result.slug)])
+    return result
