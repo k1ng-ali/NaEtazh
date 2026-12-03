@@ -10,14 +10,17 @@
 import asyncio
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timezone
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from fastapi import HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.indexnow import product_path
 from app.core.media import MAX_UPLOAD_BYTES, InvalidImageError, compress_image, save_media
+from app.core.partner_page import PartnerDetails, decode_page, parse_partner_page
 from app.core.slug import slugify
 from app.core.yml_feed import FeedCategory
 from app.enums.product_status import ProductStatusEnum
@@ -35,6 +38,51 @@ _SERVICE_CATEGORY_RE = re.compile(r"акци|распродаж|под типы"
 PHOTO_PAUSE_S = 0.2
 PHOTO_TIMEOUT_S = 20
 PHOTO_COMMIT_EVERY = 50
+# Страницы товаров тяжелее фото: ходим реже
+DETAILS_PAUSE_S = 1.0
+DETAILS_TIMEOUT_S = 20
+MAX_PAGE_BYTES = 5 * 1024 * 1024
+USER_AGENT = "StroyBaza catalog import"
+
+
+class PageGoneError(Exception):
+    """Страницы товара на сайте поставщика больше нет."""
+
+
+def page_url(url: str | None, feed_url: str | None) -> str | None:
+    """
+    Адрес страницы товара без параметров запроса.
+
+    Ходим только на сайт, с которого берём выгрузку. Параметры отрезаем: robots.txt партнёра
+    закрывает адреса с ними, а описание и характеристики на странице без них те же.
+    """
+    if not url or not feed_url:
+        return None
+    parts, feed = urlsplit(url), urlsplit(feed_url)
+    host = (parts.hostname or "").removeprefix("www.")
+    feed_host = (feed.hostname or "").removeprefix("www.")
+    if parts.scheme not in ("http", "https") or not host or host != feed_host:
+        return None
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def apply_details(product: Product, details: PartnerDetails, overwrite: bool) -> None:
+    """
+    Переносит данные страницы в товар.
+
+    Импорт ничего не затирает: заполняет пустое и добавляет новые характеристики.
+    overwrite — менеджер сам попросил обновить: данные страницы заменяют прежние.
+    """
+    if details.description_html and (overwrite or not product.description_html):
+        product.description_html = details.description_html
+    current = dict(product.attributes or {})
+    merged = {**current, **details.attributes} if overwrite else {**details.attributes, **current}
+    if merged != current:
+        product.attributes = merged
+    if details.weight_kg is not None and (overwrite or product.weight_kg is None):
+        product.weight_kg = details.weight_kg
+    if details.length_mm is not None and (overwrite or product.length_mm is None):
+        product.length_mm = details.length_mm
 
 
 def unique_value(base: str, taken: set[str]) -> str:
@@ -173,7 +221,7 @@ class PartnerCatalogService:
         async with httpx.AsyncClient(
             timeout=PHOTO_TIMEOUT_S,
             follow_redirects=True,
-            headers={"User-Agent": "StroyBaza catalog import"},
+            headers={"User-Agent": USER_AGENT},
         ) as client:
             for index, (product, url) in enumerate(rows, start=1):
                 image = await self._download_photo(client, url)
@@ -200,6 +248,70 @@ class PartnerCatalogService:
             logger.warning("Фото не скачалось: %s (%s)", url, type(exc).__name__)
             return None
         return await run_in_threadpool(save_media, compressed, "products")
+
+    async def fill_missing_details(self, limit: int) -> tuple[int, int]:
+        """
+        Забирает описание и характеристики со страниц товаров поставщика.
+        Возвращает, сколько страниц разобрано и сколько не загрузилось.
+        """
+        rows = await self.repo.get_offers_without_details(limit=limit)
+        saved = failed = 0
+        async with self._page_client() as client:
+            for index, (offer, product, feed_url) in enumerate(rows, start=1):
+                url = page_url(offer.url, feed_url)
+                try:
+                    if url is None:
+                        raise PageGoneError
+                    details = await self._load_details(client, url)
+                except PageGoneError:
+                    # Повторять бесполезно, менеджер может обновить вручную
+                    offer.details_fetched_at = datetime.now(timezone.utc)
+                except (httpx.HTTPError, ValueError) as exc:
+                    logger.warning("Страница товара не загрузилась: %s (%s)", url, type(exc).__name__)
+                    failed += 1
+                else:
+                    apply_details(product, details, overwrite=False)
+                    offer.details_fetched_at = datetime.now(timezone.utc)
+                    saved += 1
+                if index % PHOTO_COMMIT_EVERY == 0:
+                    await self.db.commit()
+                await asyncio.sleep(DETAILS_PAUSE_S)
+        await self.db.commit()
+        return saved, failed
+
+    async def refresh_product_details(self, product: Product) -> None:
+        """Менеджер попросил обновить товар со страницы поставщика. Делает commit."""
+        found = await self.repo.get_product_offer_with_page(product.id)
+        url = page_url(found[0].url, found[1]) if found else None
+        if found is None or url is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product has no partner page")
+        try:
+            async with self._page_client() as client:
+                details = await self._load_details(client, url)
+        except (PageGoneError, httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY, detail="Partner page is unavailable"
+            ) from exc
+        apply_details(product, details, overwrite=True)
+        found[0].details_fetched_at = datetime.now(timezone.utc)
+        await self.db.commit()
+
+    @staticmethod
+    def _page_client() -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=DETAILS_TIMEOUT_S, follow_redirects=True, headers={"User-Agent": USER_AGENT}
+        )
+
+    @staticmethod
+    async def _load_details(client: httpx.AsyncClient, url: str) -> PartnerDetails:
+        response = await client.get(url)
+        if response.status_code in (404, 410):
+            raise PageGoneError
+        response.raise_for_status()
+        if len(response.content) > MAX_PAGE_BYTES:
+            raise ValueError("Page is too large")
+        html = decode_page(response.content, response.headers.get("content-type"))
+        return await run_in_threadpool(parse_partner_page, html)
 
     async def changed_product_paths(self, since: datetime) -> list[str]:
         """Адреса опубликованных товаров, изменённых импортом: их отправляем в IndexNow."""

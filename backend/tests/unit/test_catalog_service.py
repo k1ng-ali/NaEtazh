@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
+from app.repositories.order_repo import OrderRepository
+from app.repositories.pricing_repo import PricingRepository
 from app.services.catalog_service import CatalogService
 
 
@@ -68,3 +70,18 @@ async def test_list_products_uses_partner_photo_until_own_copy():
         ["/media/products/own.webp"],
         ["https://partner.example/2.jpg"],
     ]
+
+
+async def test_get_product_returns_partner_description(monkeypatch):
+    monkeypatch.setattr(OrderRepository, "get_stock_available", AsyncMock(return_value={1: Decimal("3")}))
+    monkeypatch.setattr(PricingRepository, "get_sellable_offers", AsyncMock(return_value={}))
+    service = CatalogService(db=AsyncMock())
+    service.repo.get_published_product_by_slug = AsyncMock(
+        return_value=make_product(description_html="<p>Описание</p>", images=["/media/a.webp"])
+    )
+    service.repo.get_partner_pictures = AsyncMock(return_value={})
+
+    result = await service.get_product(slug="rotband-30")
+
+    assert result.description_html == "<p>Описание</p>"
+    assert result.availability == "in_stock"

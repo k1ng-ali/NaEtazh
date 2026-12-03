@@ -40,5 +40,7 @@ class ProductListOut(BaseModel):
 
 
 class ProductDetailOut(ProductOut):
+    # Описание со страницы партнёра, очищенный HTML. Своё описание менеджера важнее
+    description_html: str | None = None
     # Наличие одной единицы: со склада, под заказ или нет
     availability: AvailabilityEnum

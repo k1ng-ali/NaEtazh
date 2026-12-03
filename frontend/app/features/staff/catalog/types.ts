@@ -42,6 +42,8 @@ export interface ProductOffer {
   price: string
   quantity: string
   is_active: boolean
+  // Когда забрали описание и характеристики со страницы товара
+  details_fetched_at: string | null
 }
 
 export interface AdminProduct {
@@ -51,6 +53,8 @@ export interface AdminProduct {
   name: string
   slug: string
   description: string | null
+  // Описание со страницы партнёра, очищенный HTML
+  description_html: string | null
   unit: string
   price: string
   is_price_manual: boolean
@@ -100,6 +104,8 @@ export interface ProductPayload {
   sku?: string | null
   slug?: string | null
   description?: string | null
+  // Только чтобы убрать описание партнёра
+  description_html?: null
   unit?: string
   price?: string
   is_price_manual?: boolean

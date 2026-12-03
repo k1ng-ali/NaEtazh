@@ -1,9 +1,12 @@
 """
-Импорт выгрузок всех активных поставщиков и докачка фото. Запускается по расписанию раз в час.
-Изменённые товары (новые, с новой ценой или фото) отправляются в IndexNow.
+Импорт выгрузок всех активных поставщиков, докачка фото, описаний и характеристик.
+Запускается по расписанию раз в час. Изменённые товары (новые, с новой ценой, фото
+или описанием) отправляются в IndexNow.
 
-Запуск: python -m scripts.sync_suppliers [--photos N]
+Запуск: python -m scripts.sync_suppliers [--photos N] [--details N]
 --photos: сколько фото скачать за запуск, по умолчанию 1500. 0 — не качать.
+--details: со скольких страниц товаров забрать описание и характеристики, по умолчанию 600
+(около 10 минут с паузами). 0 — не забирать.
 Код выхода 1, если хотя бы одна выгрузка не загрузилась.
 """
 
@@ -22,21 +25,22 @@ from app.services.supplier_service import SupplierService
 # Первый запуск качает фото долго: следующий запуск cron не должен идти параллельно
 LOCK_ID = 970_001
 DEFAULT_PHOTO_LIMIT = 1500
+DEFAULT_DETAILS_LIMIT = 600
 
 
-async def main(photo_limit: int) -> int:
+async def main(photo_limit: int, details_limit: int) -> int:
     async with AsyncSessionLocal() as lock_db:
         locked = await lock_db.scalar(text("SELECT pg_try_advisory_lock(:id)"), {"id": LOCK_ID})
         if not locked:
             print("Предыдущий импорт ещё идёт, пропускаю запуск")
             return 0
         try:
-            return await run(photo_limit)
+            return await run(photo_limit, details_limit)
         finally:
             await lock_db.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": LOCK_ID})
 
 
-async def run(photo_limit: int) -> int:
+async def run(photo_limit: int, details_limit: int) -> int:
     # Время берём из базы: updated_at товаров ставит она, часы контейнера могут расходиться
     async with AsyncSessionLocal() as db:
         started_at: datetime = await db.scalar(text("SELECT now()")) or datetime.now(timezone.utc)
@@ -57,6 +61,12 @@ async def run(photo_limit: int) -> int:
         if saved or not_loaded:
             print(f"Фото: сохранено {saved}, не скачалось {not_loaded}")
 
+    if details_limit > 0:
+        async with AsyncSessionLocal() as db:
+            saved, not_loaded = await PartnerCatalogService(db=db).fill_missing_details(limit=details_limit)
+        if saved or not_loaded:
+            print(f"Описания и характеристики: разобрано {saved}, не загрузилось {not_loaded}")
+
     if is_enabled():
         async with AsyncSessionLocal() as db:
             paths = await PartnerCatalogService(db=db).changed_product_paths(since=started_at)
@@ -69,4 +79,6 @@ async def run(photo_limit: int) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--photos", type=int, default=DEFAULT_PHOTO_LIMIT)
-    sys.exit(asyncio.run(main(photo_limit=parser.parse_args().photos)))
+    parser.add_argument("--details", type=int, default=DEFAULT_DETAILS_LIMIT)
+    args = parser.parse_args()
+    sys.exit(asyncio.run(main(photo_limit=args.photos, details_limit=args.details)))

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useAdminCatalogApi } from '~/features/staff/catalog/api'
+import PartnerDescription from '~/features/staff/catalog/components/PartnerDescription.vue'
 import ProductForm from '~/features/staff/catalog/components/ProductForm.vue'
 import ProductImages from '~/features/staff/catalog/components/ProductImages.vue'
 import ProductStatusBadge from '~/features/staff/catalog/components/ProductStatusBadge.vue'
@@ -23,6 +24,7 @@ const product = ref<AdminProduct | null>(null)
 const isLoading = ref(!isNew.value)
 const isSaving = ref(false)
 const isUploading = ref(false)
+const isRefreshing = ref(false)
 const loadError = ref('')
 
 useHead(() => ({ title: `${product.value?.name ?? 'Новый товар'} | Кабинет` }))
@@ -77,6 +79,34 @@ async function changeImages(images: string[]) {
     product.value = await api.updateProduct(product.value.id, { images })
   } catch (error) {
     toast.error(errorMessage(error))
+  }
+}
+
+const hasPartnerPage = computed(() => Boolean(product.value?.offers.some((offer) => offer.url)))
+
+async function refreshPartnerDetails() {
+  if (!product.value) return
+  isRefreshing.value = true
+  try {
+    product.value = await api.refreshPartnerDetails(product.value.id)
+    toast.success('Описание и характеристики обновлены')
+  } catch (error) {
+    toast.error(errorMessage(error, 'Не удалось загрузить страницу партнёра'))
+  } finally {
+    isRefreshing.value = false
+  }
+}
+
+async function removePartnerDescription() {
+  if (!product.value) return
+  isRefreshing.value = true
+  try {
+    product.value = await api.updateProduct(product.value.id, { description_html: null })
+    toast.success('Описание партнёра убрано')
+  } catch (error) {
+    toast.error(errorMessage(error))
+  } finally {
+    isRefreshing.value = false
   }
 }
 
@@ -150,6 +180,15 @@ onMounted(() => Promise.all([load(), catalog.loadCategories(), catalog.loadWareh
                 <span v-if="!offer.is_active" class="a-badge a-badge--danger">Пропал из выгрузки</span>
               </div>
             </section>
+            <PartnerDescription
+              v-if="product.offers.length || product.description_html"
+              :html="product.description_html"
+              :has-own-description="Boolean(product.description)"
+              :can-refresh="hasPartnerPage"
+              :is-busy="isRefreshing"
+              @refresh="refreshPartnerDetails"
+              @remove="removePartnerDescription"
+            />
           </template>
           <section v-else class="a-card a-muted">
             Фото, остатки склада и связь с партнёром появятся после сохранения товара.

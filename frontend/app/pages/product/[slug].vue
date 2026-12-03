@@ -4,8 +4,11 @@ import QuantityStepper from '~/features/cart/components/QuantityStepper.vue'
 import { useCartStore } from '~/features/cart/store'
 import { useAddToCart } from '~/features/cart/useAddToCart'
 import { useCatalogApi } from '~/features/catalog/api'
+import ProductDescription from '~/features/catalog/components/ProductDescription.vue'
+import ProductSpecs from '~/features/catalog/components/ProductSpecs.vue'
+import { htmlToText, keySpecs, productSpecs, truncate } from '~/features/catalog/specs'
 import { AVAILABILITY } from '~/features/checkout/labels'
-import { formatPrice, formatQuantity } from '~/shared/lib/format'
+import { formatPrice } from '~/shared/lib/format'
 import { SELLER } from '~/shared/lib/legal'
 import { useMediaUrl } from '~/shared/lib/media'
 import { useAbsoluteUrl, useJsonLd, useSeo } from '~/shared/lib/seo'
@@ -29,7 +32,11 @@ const justAdded = ref(false)
 const images = computed(() => (product.value?.images ?? []).map(mediaUrl))
 const availability = computed(() => (product.value ? AVAILABILITY[product.value.availability] : null))
 const total = computed(() => (product.value ? Number(product.value.price) * quantity.value : 0))
-const attributes = computed(() => Object.entries(product.value?.attributes ?? {}))
+const specs = computed(() => (product.value ? productSpecs(product.value) : []))
+const shortSpecs = computed(() => keySpecs(specs.value))
+const hasDescription = computed(() => Boolean(product.value?.description || product.value?.description_html))
+// Все характеристики уже видны в кратком блоке: таблица ниже ничего не добавит
+const showAllSpecs = computed(() => specs.value.length > shortSpecs.value.length)
 
 function add() {
   if (!product.value) return
@@ -54,7 +61,8 @@ const trail = computed(() => {
 const absolute = useAbsoluteUrl()
 const seoDescription = computed(() => {
   if (!product.value) return ''
-  if (product.value.description) return product.value.description
+  if (product.value.description) return truncate(product.value.description, 200)
+  if (product.value.description_html) return truncate(htmlToText(product.value.description_html), 200)
   const category = trail.value.at(-1)?.name
   return `${product.value.name} — ${formatPrice(product.value.price)} за ${product.value.unit}.${category ? ` ${category}` : ''} с доставкой по Москве и подъёмом в квартиру. Оплата при получении.`
 })
@@ -162,23 +170,26 @@ useJsonLd(() => {
         </div>
         <p v-else class="muted">Сейчас нет в наличии.</p>
 
-        <dl v-if="attributes.length || product.weight_kg || product.length_mm" class="product__specs">
-          <template v-for="[key, value] in attributes" :key="key">
-            <dt>{{ key }}</dt>
-            <dd>{{ value }}</dd>
-          </template>
-          <template v-if="product.weight_kg">
-            <dt>Вес</dt>
-            <dd>{{ formatQuantity(product.weight_kg) }} кг</dd>
-          </template>
-          <template v-if="product.length_mm">
-            <dt>Длина</dt>
-            <dd>{{ product.length_mm }} мм</dd>
-          </template>
-        </dl>
-
-        <p v-if="product.description" class="product__description">{{ product.description }}</p>
+        <div v-if="shortSpecs.length" class="product__short">
+          <h2 class="product__short-title">Коротко о товаре</h2>
+          <dl class="product__short-list">
+            <div v-for="spec in shortSpecs" :key="spec.name" class="product__short-row">
+              <dt>{{ spec.name }}</dt>
+              <dd>{{ spec.value }}</dd>
+            </div>
+          </dl>
+          <a v-if="showAllSpecs" href="#specs" class="product__link">Все характеристики</a>
+        </div>
       </section>
+    </div>
+
+    <div
+      v-if="hasDescription || showAllSpecs"
+      class="product__details"
+      :class="{ 'product__details--single': !hasDescription || !showAllSpecs }"
+    >
+      <ProductDescription v-if="hasDescription" :text="product.description" :html="product.description_html" />
+      <ProductSpecs v-if="showAllSpecs" :specs="specs" />
     </div>
   </div>
 </template>
@@ -305,24 +316,58 @@ useJsonLd(() => {
     text-decoration: underline;
   }
 
-  &__specs {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
-    gap: 8px 16px;
+  &__short {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
     width: 100%;
-    margin: 8px 0 0;
+    margin-top: 8px;
+  }
+
+  &__short-title {
+    font-size: 17px;
+    font-weight: 700;
+  }
+
+  &__short-list {
+    width: 100%;
+    margin: 0;
+  }
+
+  // Название слева, значение справа, между ними пунктир: читается как строка прайса
+  &__short-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 4px 0;
 
     dt {
+      flex-shrink: 0;
+      max-width: 55%;
       color: var(--color-text-muted);
     }
 
+    &::after {
+      content: '';
+      flex: 1;
+      order: 1;
+      min-width: 16px;
+      border-bottom: 1px dotted #b5b5b5;
+    }
+
     dd {
+      order: 2;
       margin: 0;
+      font-weight: 500;
+      text-align: right;
     }
   }
 
-  &__description {
-    white-space: pre-line;
+  &__details {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
   }
 }
 
@@ -345,8 +390,22 @@ useJsonLd(() => {
       font-size: 30px;
     }
 
-    &__buy {
+    &__buy,
+    &__short {
       max-width: 420px;
+    }
+
+    // Описание шире, характеристики узкой колонкой рядом, как в спецификации
+    &__details {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+      margin-top: 24px;
+
+      &--single {
+        grid-template-columns: minmax(0, 1fr);
+      }
     }
   }
 }

@@ -142,6 +142,17 @@ async def upload_product_image(
     return await service.add_product_image(product_id=product_id, content=content)
 
 
+@router.post("/products/{product_id}/partner-details", response_model=ProductOutAdmin)
+async def refresh_partner_details(
+    product_id: int,
+    background_tasks: BackgroundTasks,
+    service: AdminCatalogService = Depends(get_admin_catalog_service),
+):
+    product = await service.refresh_partner_details(product_id=product_id)
+    notify_search(background_tasks, product)
+    return product
+
+
 @router.put("/products/{product_id}/stock", response_model=ProductOutAdmin)
 async def set_product_stock(
     product_id: int,

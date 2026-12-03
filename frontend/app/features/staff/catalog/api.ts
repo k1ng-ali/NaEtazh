@@ -39,6 +39,8 @@ export const useAdminCatalogApi = () => {
       body.append('file', file)
       return http<AdminProduct>(`/manager/products/${id}/images`, { method: 'POST', body })
     },
+    refreshPartnerDetails: (id: number) =>
+      http<AdminProduct>(`/manager/products/${id}/partner-details`, { method: 'POST' }),
     setStock: (id: number, payload: StockPayload) =>
       http<AdminProduct>(`/manager/products/${id}/stock`, { method: 'PUT', body: payload }),
 

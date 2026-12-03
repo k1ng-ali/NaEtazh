@@ -5,6 +5,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.media import InvalidImageError, compress_image, delete_media, save_media
+from app.core.partner_page import sanitize_html
 from app.core.slug import slugify
 from app.models.catalog import Product
 from app.repositories.admin_catalog_repo import AdminCatalogRepository
@@ -22,6 +23,7 @@ from app.schemas.admin_catalog import (
     StockOut,
     WarehouseOut,
 )
+from app.services.partner_catalog_service import PartnerCatalogService
 from app.services.pricing_service import PricingService
 
 MAX_PRODUCT_IMAGES = 10
@@ -198,6 +200,9 @@ class AdminCatalogService:
             values["images"] = images
         if "status" in values:
             values["status"] = values["status"].value
+        # HTML от клиента не храним как есть, только через белый список
+        if values.get("description_html"):
+            values["description_html"] = sanitize_html(values["description_html"])
 
         switched_to_auto = values.get("is_price_manual") is False and product.is_price_manual
         for field, value in values.items():
@@ -228,6 +233,13 @@ class AdminCatalogService:
         except Exception:
             delete_media(url)
             raise
+        await self.db.refresh(product)
+        return await self._product_out(product)
+
+    async def refresh_partner_details(self, product_id: int) -> ProductOutAdmin:
+        """Заново забирает описание и характеристики со страницы товара у поставщика."""
+        product = await self._get_product_or_404(product_id)
+        await PartnerCatalogService(db=self.db).refresh_product_details(product)
         await self.db.refresh(product)
         return await self._product_out(product)
 
@@ -314,6 +326,7 @@ class AdminCatalogService:
                         price=offer.price,
                         quantity=offer.quantity,
                         is_active=offer.is_active,
+                        details_fetched_at=offer.details_fetched_at,
                     )
                     for offer, supplier_name in offers
                 ],

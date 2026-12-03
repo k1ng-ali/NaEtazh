@@ -122,6 +122,7 @@ function submit() {
       <label class="a-field">
         <span class="a-field__label">Описание</span>
         <textarea v-model="form.description" class="a-textarea" maxlength="10000" />
+        <span v-if="hasOffers" class="a-field__hint">Если заполнено, покупатель видит его вместо описания с сайта партнёра</span>
       </label>
     </section>
 

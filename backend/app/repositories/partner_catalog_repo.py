@@ -64,6 +64,38 @@ class PartnerCatalogRepository(BaseRepository):
         )
         return [(product, picture_url) for product, picture_url in result.all()]
 
+    async def get_offers_without_details(self, limit: int) -> list[tuple[SupplierOffer, Product, str | None]]:
+        """
+        Предложения со страницей товара, с которой ещё не забирали описание и характеристики.
+        Вместе с товаром и адресом выгрузки поставщика. Сначала в наличии.
+        """
+        result = await self.db.execute(
+            select(SupplierOffer, Product, Supplier.feed_url)
+            .join(Supplier, Supplier.id == SupplierOffer.supplier_id)
+            .join(Product, Product.id == SupplierOffer.product_id)
+            .where(
+                Supplier.is_active == True,  # noqa: E712
+                SupplierOffer.is_active == True,  # noqa: E712
+                SupplierOffer.url.is_not(None),
+                SupplierOffer.details_fetched_at.is_(None),
+            )
+            .order_by((SupplierOffer.quantity > 0).desc(), SupplierOffer.id)
+            .limit(limit)
+        )
+        return [(offer, product, feed_url) for offer, product, feed_url in result.all()]
+
+    async def get_product_offer_with_page(self, product_id: int) -> tuple[SupplierOffer, str | None] | None:
+        """Предложение товара со страницей на сайте поставщика: активное, потом самое свежее."""
+        result = await self.db.execute(
+            select(SupplierOffer, Supplier.feed_url)
+            .join(Supplier, Supplier.id == SupplierOffer.supplier_id)
+            .where(SupplierOffer.product_id == product_id, SupplierOffer.url.is_not(None))
+            .order_by(SupplierOffer.is_active.desc(), SupplierOffer.last_seen_at.desc())
+            .limit(1)
+        )
+        row = result.first()
+        return (row[0], row[1]) if row else None
+
     async def get_published_slugs_changed_since(self, since: datetime) -> list[str]:
         """Опубликованные товары, у которых с момента since поменялись цена, фото или описание."""
         result = await self.db.execute(

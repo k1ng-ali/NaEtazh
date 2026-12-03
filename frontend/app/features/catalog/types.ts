@@ -36,5 +36,7 @@ export interface ProductFilters {
 }
 
 export interface ProductDetail extends Product {
+  // Описание со страницы партнёра, очищенный на сервере HTML
+  description_html: string | null
   availability: 'in_stock' | 'on_order' | 'unavailable'
 }

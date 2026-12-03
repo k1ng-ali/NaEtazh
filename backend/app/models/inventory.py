@@ -113,5 +113,7 @@ class SupplierOffer(Base):
     price = Column(Numeric(12, 2), nullable=False)
     quantity = Column(Numeric(12, 3), nullable=False, default=0, server_default="0")
     is_active = Column(Boolean, nullable=False, default=True, server_default="true")
+    # Когда со страницы товара забрали описание и характеристики. Пусто — ещё не забирали
+    details_fetched_at = Column(TIMESTAMP(timezone=True), nullable=True)
     last_seen_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)

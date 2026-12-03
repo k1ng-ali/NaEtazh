@@ -1,11 +1,20 @@
 <script setup lang="ts">
-import { formatPrice } from '~/shared/lib/format'
+import { computed } from 'vue'
+import { formatPrice, formatQuantity } from '~/shared/lib/format'
 import type { Quote } from '../types'
 
-defineProps<{
+const props = defineProps<{
   quote: Quote | null
   isQuoting: boolean
 }>()
+
+// Без веса части товаров сумма занижена: показываем нижнюю границу
+const weight = computed(() => {
+  if (!props.quote) return ''
+  const kg = Number(props.quote.total_weight_kg)
+  if (!props.quote.weight_unknown) return `${formatQuantity(kg)} кг`
+  return kg > 0 ? `от ${formatQuantity(kg)} кг` : 'уточнит менеджер'
+})
 </script>
 
 <template>
@@ -14,6 +23,10 @@ defineProps<{
       <div class="summary__row">
         <span>Товары</span>
         <span>{{ formatPrice(quote.goods_total) }}</span>
+      </div>
+      <div class="summary__row summary__weight">
+        <span>Общий вес</span>
+        <span>{{ weight }}</span>
       </div>
       <div v-for="service in quote.services" :key="service.type" class="summary__row">
         <span>{{ service.name }}</span>
@@ -50,6 +63,10 @@ defineProps<{
     justify-content: space-between;
     gap: 12px;
     font-variant-numeric: tabular-nums;
+  }
+
+  &__weight {
+    color: var(--color-text-muted);
   }
 
   &__total {

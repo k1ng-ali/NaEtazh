@@ -58,7 +58,10 @@ class Product(Base):
     sku = Column(String, nullable=False, unique=True)
     name = Column(String, nullable=False)
     slug = Column(String, nullable=False, unique=True)
+    # Своё описание менеджера, простой текст. Если есть, показывается вместо описания партнёра
     description = Column(Text, nullable=True)
+    # Описание со страницы партнёра, HTML после белого списка из app/core/partner_page.py
+    description_html = Column(Text, nullable=True)
     # Единица продажи: мешок, лист, шт
     unit = Column(String, nullable=False, default="шт", server_default="шт")
     price = Column(Numeric(12, 2), nullable=False)

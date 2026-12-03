@@ -78,7 +78,9 @@ class CatalogService:
         else:
             availability = AvailabilityEnum.unavailable
         (out,) = await self._with_pictures([product])
-        return ProductDetailOut(**out.model_dump(), availability=availability)
+        return ProductDetailOut(
+            **out.model_dump(), description_html=product.description_html, availability=availability
+        )
 
     async def _with_pictures(self, products: list) -> list[ProductOut]:
         """

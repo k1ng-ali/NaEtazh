@@ -89,6 +89,8 @@ class ProductUpdate(BaseModel):
     sku: str | None = Field(None, min_length=1, max_length=64)
     slug: str | None = Field(None, min_length=1, max_length=80, pattern=r"^[a-z0-9-]+$")
     description: str | None = Field(None, max_length=10000)
+    # Описание партнёра: менеджер может только убрать его или заменить через «Обновить с сайта»
+    description_html: str | None = Field(None, max_length=20000)
     unit: str | None = Field(None, min_length=1, max_length=20)
     price: Decimal | None = Field(None, ge=0, max_digits=12, decimal_places=2)
     is_price_manual: bool | None = None
@@ -109,6 +111,7 @@ class ProductOfferOut(BaseModel):
     price: Decimal
     quantity: Decimal
     is_active: bool
+    details_fetched_at: datetime | None = None
 
 
 class ProductOutAdmin(BaseModel):
@@ -118,6 +121,7 @@ class ProductOutAdmin(BaseModel):
     name: str
     slug: str
     description: str | None = None
+    description_html: str | None = None
     unit: str
     price: Decimal
     is_price_manual: bool
