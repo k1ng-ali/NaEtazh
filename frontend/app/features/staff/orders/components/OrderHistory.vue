@@ -12,6 +12,9 @@ function title(event: OrderEvent) {
   if (event.action === 'delivery') return 'Доставка'
   if (event.action === 'problem') return 'Проблема'
   if (event.action === 'line_added') return 'Добавлен товар'
+  if (event.action === 'line_changed') return 'Изменён товар'
+  if (event.action === 'line_removed') return 'Убран товар'
+  if (event.action === 'markup') return 'Наценка на заказ'
   return event.status ? ORDER_STATUS[event.status] : 'Статус'
 }
 </script>

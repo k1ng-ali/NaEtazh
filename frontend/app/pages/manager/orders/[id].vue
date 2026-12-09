@@ -5,12 +5,16 @@ import { useStaffOrdersApi } from '~/features/staff/orders/api'
 import OrderAddLineForm from '~/features/staff/orders/components/OrderAddLineForm.vue'
 import OrderDeliveryForm from '~/features/staff/orders/components/OrderDeliveryForm.vue'
 import OrderHistory from '~/features/staff/orders/components/OrderHistory.vue'
+import OrderLineEditForm from '~/features/staff/orders/components/OrderLineEditForm.vue'
+import OrderMarkupForm from '~/features/staff/orders/components/OrderMarkupForm.vue'
 import OrderStatusBadge from '~/features/staff/orders/components/OrderStatusBadge.vue'
 import type {
   Courier,
   DeliveryPayload,
   OrderAdmin,
+  OrderLineAdmin,
   OrderLinePayload,
+  OrderLineUpdatePayload,
   OrderMoney,
   ServiceLineAdmin,
 } from '~/features/staff/orders/types'
@@ -38,6 +42,8 @@ const loadError = ref('')
 const isSaving = ref(false)
 const costs = reactive<Record<number, string>>({})
 const isAddingLine = ref(false)
+// Строка, которую сейчас правит менеджер
+const editingLineId = ref<number | null>(null)
 // Состав меняем, пока заказ не уехал к покупателю
 const canEditLines = computed(() => !!order.value && ['new', 'checking', 'confirmed'].includes(order.value.status))
 
@@ -124,6 +130,39 @@ async function addLine(payload: OrderLinePayload) {
   } finally {
     isSaving.value = false
   }
+}
+
+// Правка состава и наценки: заказ возвращается целиком, владельцу перечитываем деньги
+async function saveLines(action: (id: number) => Promise<OrderAdmin>, message: string) {
+  if (!order.value) return false
+  isSaving.value = true
+  try {
+    const updated = await action(order.value.id)
+    auth.isAdmin ? await reload(updated.id) : apply(updated)
+    toast.success(message)
+    return true
+  } catch (error) {
+    toast.error(errorMessage(error))
+    return false
+  } finally {
+    isSaving.value = false
+  }
+}
+
+async function updateLine(line: OrderLineAdmin, payload: OrderLineUpdatePayload) {
+  if (await saveLines((id) => api.updateLine(id, line.id, payload), 'Товар изменён')) editingLineId.value = null
+}
+
+async function removeLine(line: OrderLineAdmin) {
+  if (!confirm(`Убрать «${line.name}» из заказа? Резерв на складе снимется.`)) return
+  if (await saveLines((id) => api.removeLine(id, line.id), 'Товар убран')) editingLineId.value = null
+}
+
+async function saveMarkup(markupPercent: string | null) {
+  await saveLines(
+    (id) => api.setMarkup(id, markupPercent),
+    markupPercent === null ? 'Цены витрины возвращены' : 'Цены пересчитаны',
+  )
 }
 
 async function saveCost(service: ServiceLineAdmin) {
@@ -237,7 +276,18 @@ onMounted(load)
                     <NuxtLink :to="`/manager/products/${line.product_id}`" class="line__name">{{ line.name }}</NuxtLink>
                     <strong class="line__total">{{ formatPrice(line.total) }}</strong>
                   </div>
-                  <span class="a-muted">{{ formatQuantity(line.quantity) }} {{ line.unit }} × {{ formatPrice(line.unit_price) }}</span>
+                  <span class="a-muted">
+                    {{ formatQuantity(line.quantity) }} {{ line.unit }} × {{ formatPrice(line.unit_price) }}
+                    <button
+                      v-if="canEditLines && editingLineId !== line.id"
+                      class="line__edit"
+                      type="button"
+                      :disabled="isSaving"
+                      @click="editingLineId = line.id"
+                    >
+                      Изменить
+                    </button>
+                  </span>
                   <a
                     v-if="line.product_slug"
                     :href="`/product/${line.product_slug}`"
@@ -250,6 +300,15 @@ onMounted(load)
                   <span v-else class="a-muted line__catalog">Снят с витрины</span>
                 </div>
               </div>
+              <OrderLineEditForm
+                v-if="canEditLines && editingLineId === line.id"
+                :line="line"
+                :is-saving="isSaving"
+                :has-markup="order.markup_percent !== null"
+                @save="updateLine(line, $event)"
+                @remove="removeLine(line)"
+                @cancel="editingLineId = null"
+              />
               <ul class="line__sources">
                 <li v-for="(allocation, index) in line.allocations" :key="index">
                   <span class="a-badge" :class="allocation.source_type === 'warehouse' ? 'a-badge--success' : 'a-badge--warning'">
@@ -266,6 +325,15 @@ onMounted(load)
               </ul>
             </div>
           </section>
+
+          <OrderMarkupForm
+            v-if="canEditLines"
+            :lines="order.lines"
+            :markup-percent="order.markup_percent"
+            :goods-total="order.goods_total"
+            :is-saving="isSaving"
+            @save="saveMarkup"
+          />
 
           <section class="a-card">
             <h2 class="a-subtitle">Услуги</h2>
@@ -330,6 +398,10 @@ onMounted(load)
             <dl class="money">
               <dt>Товары</dt>
               <dd>{{ formatPrice(order.goods_total) }}</dd>
+              <template v-if="order.markup_percent !== null">
+                <dt>Наценка заказа</dt>
+                <dd>{{ Number(order.markup_percent) }}% к закупке</dd>
+              </template>
               <dt>Услуги</dt>
               <dd>{{ formatPrice(order.services_total) }}</dd>
               <dt>Получить с покупателя</dt>
@@ -475,6 +547,22 @@ onMounted(load)
   &__link {
     margin-left: 4px;
     text-decoration: underline;
+  }
+
+  &__edit {
+    margin-left: 8px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-text);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
   }
 }
 

@@ -126,6 +126,8 @@ class OrderOutManager(BaseModel):
     source_code: str | None = None
     lines: list[OrderLineAdmin]
     services: list[ServiceLineManager]
+    # Своя наценка заказа к закупке. Пусто: цены витрины
+    markup_percent: Decimal | None = None
     goods_total: Decimal
     services_total: Decimal
     total: Decimal
@@ -159,6 +161,17 @@ class OrderLineIn(BaseModel):
     quantity: Decimal = Field(gt=0, le=10000, max_digits=12, decimal_places=3)
     # Пусто: текущая цена товара. Менеджер может указать цену, о которой договорился
     unit_price: Decimal | None = Field(None, gt=0, max_digits=12, decimal_places=2)
+
+
+class OrderLineUpdateIn(BaseModel):
+    quantity: Decimal = Field(gt=0, le=10000, max_digits=12, decimal_places=3)
+    # Пусто: цена строки не меняется, а при наценке заказа пересчитывается по закупке
+    unit_price: Decimal | None = Field(None, gt=0, max_digits=12, decimal_places=2)
+
+
+class OrderMarkupIn(BaseModel):
+    # Наценка к закупке в процентах. Пусто: вернуть цены витрины
+    markup_percent: Decimal | None = Field(None, ge=0, le=1000, max_digits=6, decimal_places=2)
 
 
 class ServiceCostIn(BaseModel):

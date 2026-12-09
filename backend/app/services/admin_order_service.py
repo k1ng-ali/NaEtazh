@@ -4,10 +4,11 @@ from decimal import Decimal
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.pricing import calc_sale_price
 from app.enums.order import AllocationSourceEnum, DeliverySlotEnum, OrderEventActionEnum, OrderStatusEnum
 from app.enums.product_status import ProductStatusEnum
 from app.enums.role import UserRoleEnum
-from app.models.order import Order, OrderEvent, OrderLine
+from app.models.order import Order, OrderAllocation, OrderEvent, OrderLine
 from app.repositories.catalog_repo import CatalogRepository
 from app.repositories.location_repo import LocationRepository
 from app.repositories.order_repo import OrderRepository
@@ -20,6 +21,7 @@ from app.schemas.admin_order import (
     OrderEventOut,
     OrderLineAdmin,
     OrderLineIn,
+    OrderLineUpdateIn,
     OrderListOutAdmin,
     OrderOutAdmin,
     OrderRowAdmin,
@@ -49,6 +51,19 @@ SLOT_LABELS = {
     DeliverySlotEnum.day.value: "день",
     DeliverySlotEnum.evening.value: "вечер",
 }
+
+
+def average_cost(allocations: list[OrderAllocation]) -> Decimal | None:
+    """Средняя закупка единицы. Пусто без распределения или если у части нет закупки."""
+    quantity = sum((allocation.quantity for allocation in allocations), ZERO)
+    if quantity <= 0 or any(allocation.unit_cost is None for allocation in allocations):
+        return None
+    return sum((allocation.unit_cost * allocation.quantity for allocation in allocations), ZERO) / quantity
+
+
+def _qty(value: Decimal) -> str:
+    """2.000 → «2», 1.500 → «1.5»."""
+    return f"{value.normalize():f}"
 
 
 class AdminOrderService:
@@ -190,12 +205,11 @@ class AdminOrderService:
         Менеджер добавляет товар в заказ, например по просьбе покупателя по телефону.
 
         Количество берётся как при оформлении: свой склад с резервом, остаток у партнёра.
+        Цена — указанная менеджером, иначе по наценке заказа от закупки, иначе цена витрины.
         Тот же товар по той же цене добавляется к уже имеющейся строке. Услуги не
         пересчитываются: доставку и подъём менеджер обсуждает с покупателем.
         """
-        order = await self._get_order_for_update_or_404(order_id)
-        if OrderStatusEnum(order.status) not in EDITABLE_STATUSES:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Order can not be changed")
+        order = await self._get_editable_order(order_id)
 
         product = (await self.repo.get_products([data.product_id])).get(data.product_id)
         if product is None or product.status == ProductStatusEnum.archived.value:
@@ -203,14 +217,6 @@ class AdminOrderService:
         unit_price = data.unit_price or product.price
         offer = (await self.pricing.get_best_offers([product.id], storefront_only=True)).get(product.id)
 
-        line = next(
-            (
-                line
-                for line in await self.repo.get_lines(order_id=order.id)
-                if line.product_id == product.id and line.unit_price == unit_price
-            ),
-            None,
-        )
         # Распределяем только добавленное количество, отдельной строкой-черновиком
         added = OrderLine(
             order_id=order.id,
@@ -222,7 +228,22 @@ class AdminOrderService:
             total=(unit_price * data.quantity).quantize(CENT),
         )
         await self.repo.add(added)
-        await allocate_line(self.repo, order_line=added, offer=offer)
+        allocations = await allocate_line(self.repo, order_line=added, offer=offer)
+        if data.unit_price is None and order.markup_percent is not None:
+            cost = average_cost(allocations)
+            if cost is not None:
+                unit_price = calc_sale_price(cost, order.markup_percent, ZERO)
+                added.unit_price = unit_price
+                added.total = (unit_price * data.quantity).quantize(CENT)
+
+        line = next(
+            (
+                line
+                for line in await self.repo.get_lines(order_id=order.id)
+                if line.id != added.id and line.product_id == product.id and line.unit_price == unit_price
+            ),
+            None,
+        )
         if line is not None:
             await self.repo.merge_line(target=line, source=added)
 
@@ -234,6 +255,144 @@ class AdminOrderService:
                 user_id=user_id,
                 action=OrderEventActionEnum.line_added.value,
                 comment=f"{product.name}: {data.quantity.normalize():f} {product.unit} × {unit_price:.0f} ₽",
+            )
+        )
+        await self.db.commit()
+        await self.db.refresh(order)
+        return await self._order_out(order)
+
+    async def update_line(
+        self, order_id: int, line_id: int, data: OrderLineUpdateIn, user_id: int
+    ) -> OrderOutAdmin:
+        """
+        Менеджер меняет количество или цену строки.
+
+        Добавленное количество распределяется как при оформлении, убранное возвращается:
+        сначала то, что брали у партнёра, потом резерв своего склада. Без новой цены при
+        наценке заказа цена пересчитывается по закупке, иначе остаётся прежней.
+        """
+        order = await self._get_editable_order(order_id)
+        line = await self._get_line_for_update_or_404(order=order, line_id=line_id)
+        old_quantity, old_price, old_total = line.quantity, line.unit_price, line.total
+
+        if data.quantity > line.quantity:
+            offer = (await self.pricing.get_best_offers([line.product_id], storefront_only=True)).get(
+                line.product_id
+            )
+            draft = OrderLine(
+                order_id=order.id,
+                product_id=line.product_id,
+                name=line.name,
+                unit=line.unit,
+                quantity=data.quantity - line.quantity,
+                unit_price=line.unit_price,
+                total=ZERO,
+            )
+            await self.repo.add(draft)
+            await allocate_line(self.repo, order_line=draft, offer=offer)
+            await self.repo.merge_line(target=line, source=draft)
+        elif data.quantity < line.quantity:
+            await self._release(line=line, quantity=line.quantity - data.quantity)
+            line.quantity = data.quantity
+
+        if data.unit_price is not None:
+            line.unit_price = data.unit_price
+        elif order.markup_percent is not None and line.quantity != old_quantity:
+            costs = await self._line_costs([line])
+            if costs.get(line.id) is not None:
+                line.unit_price = calc_sale_price(costs[line.id], order.markup_percent, ZERO)
+        line.total = (line.unit_price * line.quantity).quantize(CENT)
+        if line.quantity == old_quantity and line.unit_price == old_price:
+            return await self._order_out(order)
+
+        order.goods_total += line.total - old_total
+        order.total += line.total - old_total
+        parts = [f"{line.name}: {_qty(old_quantity)}"]
+        if line.quantity != old_quantity:
+            parts.append(f" → {_qty(line.quantity)}")
+        parts.append(f" {line.unit} × {old_price:.0f} ₽")
+        if line.unit_price != old_price:
+            parts.append(f" → {line.unit_price:.0f} ₽")
+        await self.repo.add(
+            OrderEvent(
+                order_id=order.id,
+                user_id=user_id,
+                action=OrderEventActionEnum.line_changed.value,
+                comment="".join(parts),
+            )
+        )
+        await self.db.commit()
+        await self.db.refresh(order)
+        return await self._order_out(order)
+
+    async def remove_line(self, order_id: int, line_id: int, user_id: int) -> OrderOutAdmin:
+        """Менеджер убирает товар: резерв склада снимается. Последний товар не убрать, заказ отменяют."""
+        order = await self._get_editable_order(order_id)
+        line = await self._get_line_for_update_or_404(order=order, line_id=line_id)
+        if len(await self.repo.get_lines(order_id=order.id)) <= 1:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Order must have lines")
+
+        await self._release(line=line, quantity=line.quantity)
+        order.goods_total -= line.total
+        order.total -= line.total
+        comment = f"{line.name}: {_qty(line.quantity)} {line.unit} × {line.unit_price:.0f} ₽"
+        await self.repo.delete(line)
+        await self.repo.add(
+            OrderEvent(
+                order_id=order.id,
+                user_id=user_id,
+                action=OrderEventActionEnum.line_removed.value,
+                comment=comment,
+            )
+        )
+        await self.db.commit()
+        await self.db.refresh(order)
+        return await self._order_out(order)
+
+    async def set_markup(self, order_id: int, markup_percent: Decimal | None, user_id: int) -> OrderOutAdmin:
+        """
+        Своя наценка заказа: цена каждого товара — закупка плюс наценка, вверх до рубля.
+
+        Закупка строки — средняя по её распределению. У строки без закупки цена не меняется.
+        Без наценки товары возвращаются к текущим ценам витрины. Договорные цены строк
+        тоже пересчитываются: наценка задаёт цены всего заказа. Услуги не меняются.
+        """
+        order = await self._get_editable_order(order_id)
+        lines = await self.repo.get_lines(order_id=order.id)
+
+        if markup_percent is None:
+            products = await self.repo.get_products(list({line.product_id for line in lines}))
+            prices = {line.id: products[line.product_id].price for line in lines if line.product_id in products}
+        else:
+            prices = {
+                line_id: calc_sale_price(cost, markup_percent, ZERO)
+                for line_id, cost in (await self._line_costs(lines)).items()
+                if cost is not None
+            }
+        for line in lines:
+            if line.id in prices:
+                line.unit_price = prices[line.id]
+                line.total = (line.unit_price * line.quantity).quantize(CENT)
+
+        old_goods = order.goods_total
+        goods_total = sum((line.total for line in lines), ZERO)
+        order.total += goods_total - order.goods_total
+        order.goods_total = goods_total
+        order.markup_percent = markup_percent
+
+        if markup_percent is None:
+            comment = f"Наценка снята, цены витрины. Товары: {old_goods:.0f} → {goods_total:.0f} ₽"
+        else:
+            comment = f"{_qty(markup_percent)}% к закупке. Товары: {old_goods:.0f} → {goods_total:.0f} ₽"
+            skipped = len(lines) - len(prices)
+            if skipped:
+                comment += f". Без закупки, цена прежняя: {skipped} поз."
+        await self.repo.add(
+            OrderEvent(
+                order_id=order.id,
+                user_id=user_id,
+                action=OrderEventActionEnum.markup.value,
+                comment=comment,
             )
         )
         await self.db.commit()
@@ -266,6 +425,48 @@ class AdminOrderService:
         if order is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
         return order
+
+    async def _get_editable_order(self, order_id: int) -> Order:
+        order = await self._get_order_for_update_or_404(order_id)
+        if OrderStatusEnum(order.status) not in EDITABLE_STATUSES:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Order can not be changed")
+        return order
+
+    async def _get_line_for_update_or_404(self, order: Order, line_id: int) -> OrderLine:
+        line = await self.repo.get_line_for_update(line_id)
+        if line is None or line.order_id != order.id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order line not found")
+        return line
+
+    async def _release(self, line: OrderLine, quantity: Decimal) -> None:
+        """
+        Возвращает часть распределения строки. Не делает commit.
+
+        Сначала то, что брали у партнёра: свой склад выгоднее. Резерв склада снимается.
+        """
+        rows = await self.repo.get_line_allocations_for_update(line)
+        rows.sort(
+            key=lambda row: (row[0].source_type == AllocationSourceEnum.warehouse.value, -row[0].id)
+        )
+        remaining = quantity
+        for allocation, stock in rows:
+            if remaining <= 0:
+                break
+            take = min(allocation.quantity, remaining)
+            if stock is not None:
+                stock.reserved = max(stock.reserved - take, ZERO)
+            allocation.quantity -= take
+            remaining -= take
+            if allocation.quantity <= 0:
+                await self.repo.delete(allocation)
+        await self.db.flush()
+
+    async def _line_costs(self, lines: list[OrderLine]) -> dict[int, Decimal | None]:
+        """Средняя закупка единицы каждой строки. Пусто, если закупка известна не у всего количества."""
+        by_line: dict[int, list[OrderAllocation]] = {}
+        for allocation, *_ in await self.repo.get_allocations(line_ids=[line.id for line in lines]):
+            by_line.setdefault(allocation.order_line_id, []).append(allocation)
+        return {line.id: average_cost(by_line.get(line.id, [])) for line in lines}
 
     async def _order_out(self, order: Order) -> OrderOutAdmin:
         buildings = await self.locations.get_buildings_with_complexes(
@@ -350,6 +551,7 @@ class AdminOrderService:
                 for line in lines
             ],
             services=[ServiceLineAdmin.model_validate(service, from_attributes=True) for service in services],
+            markup_percent=order.markup_percent,
             goods_total=order.goods_total,
             services_total=order.services_total,
             total=order.total,

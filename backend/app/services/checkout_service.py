@@ -83,13 +83,17 @@ def catalog_slug(product: Product | None) -> str | None:
     return product.slug
 
 
-async def allocate_line(repo: OrderRepository, order_line: OrderLine, offer: SupplierOffer | None) -> None:
+async def allocate_line(
+    repo: OrderRepository, order_line: OrderLine, offer: SupplierOffer | None
+) -> list[OrderAllocation]:
     """
     Сначала свой склад с резервом, остаток у партнёра. Не делает commit.
 
-    Им пользуются оформление заказа и добавление товара менеджером.
+    Им пользуются оформление заказа и правка состава менеджером. Возвращает созданное
+    распределение: по его закупке считается цена, если у заказа своя наценка.
     """
     remaining = order_line.quantity
+    created: list[OrderAllocation] = []
     # Строки склада заблокированы до commit: два заказа не зарезервируют один мешок
     for stock in await repo.get_stock_items_for_update(product_id=order_line.product_id):
         take = min(stock.quantity - stock.reserved, remaining)
@@ -97,29 +101,30 @@ async def allocate_line(repo: OrderRepository, order_line: OrderLine, offer: Sup
             continue
         stock.reserved += take
         remaining -= take
-        await repo.add(
-            OrderAllocation(
-                order_line_id=order_line.id,
-                source_type=AllocationSourceEnum.warehouse.value,
-                warehouse_id=stock.warehouse_id,
-                quantity=take,
-                unit_cost=stock.unit_cost,
-            )
+        allocation = OrderAllocation(
+            order_line_id=order_line.id,
+            source_type=AllocationSourceEnum.warehouse.value,
+            warehouse_id=stock.warehouse_id,
+            quantity=take,
+            unit_cost=stock.unit_cost,
         )
+        await repo.add(allocation)
+        created.append(allocation)
         if remaining <= 0:
-            return
+            return created
 
     if offer is None or offer.quantity < remaining:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Not enough stock")
-    await repo.add(
-        OrderAllocation(
-            order_line_id=order_line.id,
-            source_type=AllocationSourceEnum.supplier.value,
-            supplier_offer_id=offer.id,
-            quantity=remaining,
-            unit_cost=offer.price,
-        )
+    allocation = OrderAllocation(
+        order_line_id=order_line.id,
+        source_type=AllocationSourceEnum.supplier.value,
+        supplier_offer_id=offer.id,
+        quantity=remaining,
+        unit_cost=offer.price,
     )
+    await repo.add(allocation)
+    created.append(allocation)
+    return created
 
 
 class CheckoutService:

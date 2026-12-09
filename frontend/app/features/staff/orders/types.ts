@@ -61,7 +61,15 @@ export interface ServiceLineAdmin {
   cost?: string | null
 }
 
-export type OrderEventAction = 'created' | 'status' | 'delivery' | 'problem' | 'line_added'
+export type OrderEventAction =
+  | 'created'
+  | 'status'
+  | 'delivery'
+  | 'problem'
+  | 'line_added'
+  | 'line_changed'
+  | 'line_removed'
+  | 'markup'
 
 export interface OrderEvent {
   action: OrderEventAction
@@ -80,6 +88,12 @@ export interface OrderLinePayload {
   product_id: number
   quantity: string
   // Пусто: текущая цена товара
+  unit_price: string | null
+}
+
+export interface OrderLineUpdatePayload {
+  quantity: string
+  // Пусто: цена не меняется, а при наценке заказа пересчитывается по закупке
   unit_price: string | null
 }
 
@@ -118,6 +132,8 @@ export interface OrderAdmin {
   source_code: string | null
   lines: OrderLineAdmin[]
   services: ServiceLineAdmin[]
+  // Своя наценка заказа к закупке, %. Пусто: цены витрины
+  markup_percent: string | null
   goods_total: string
   services_total: string
   total: string

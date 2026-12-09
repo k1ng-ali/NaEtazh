@@ -76,6 +76,50 @@ class OrderRepository(BaseRepository):
         await self.db.delete(source)
         await self.db.flush()
 
+    async def get_line_for_update(self, line_id: int) -> OrderLine | None:
+        result = await self.db.execute(select(OrderLine).where(OrderLine.id == line_id).with_for_update())
+        return result.scalar_one_or_none()
+
+    async def get_line_allocations_for_update(
+        self, line: OrderLine
+    ) -> list[tuple[OrderAllocation, StockItem | None]]:
+        """Распределение строки, у складского — строка остатка, чтобы снять резерв."""
+        result = await self.db.execute(
+            select(OrderAllocation)
+            .where(OrderAllocation.order_line_id == line.id)
+            .order_by(OrderAllocation.id)
+            .with_for_update()
+        )
+        allocations = list(result.scalars().all())
+        warehouse_ids = [
+            allocation.warehouse_id
+            for allocation in allocations
+            if allocation.source_type == AllocationSourceEnum.warehouse.value and allocation.warehouse_id
+        ]
+        stocks: dict[int, StockItem] = {}
+        if warehouse_ids:
+            # FOR UPDATE нельзя на внешней стороне outer join, остатки блокируем отдельно
+            stock_result = await self.db.execute(
+                select(StockItem)
+                .where(StockItem.product_id == line.product_id, StockItem.warehouse_id.in_(warehouse_ids))
+                .order_by(StockItem.warehouse_id)
+                .with_for_update()
+            )
+            stocks = {stock.warehouse_id: stock for stock in stock_result.scalars().all()}
+        return [
+            (
+                allocation,
+                stocks.get(allocation.warehouse_id)
+                if allocation.source_type == AllocationSourceEnum.warehouse.value
+                else None,
+            )
+            for allocation in allocations
+        ]
+
+    async def delete(self, item) -> None:
+        await self.db.delete(item)
+        await self.db.flush()
+
     async def get_services(self, order_id: int) -> list[OrderServiceLine]:
         result = await self.db.execute(
             select(OrderServiceLine)

@@ -57,6 +57,8 @@ class Order(Base):
     delivered_at = Column(TIMESTAMP(timezone=True), nullable=True)
     # Метка QR-кода или партии визиток
     source_code = Column(String, nullable=True, index=True)
+    # Своя наценка заказа к закупке, по ней пересчитаны цены товаров. Пусто: цены витрины
+    markup_percent = Column(Numeric(6, 2), nullable=True)
     goods_total = Column(Numeric(12, 2), nullable=False)
     services_total = Column(Numeric(12, 2), nullable=False, default=0, server_default="0")
     total = Column(Numeric(12, 2), nullable=False)

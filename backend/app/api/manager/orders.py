@@ -7,7 +7,9 @@ from app.schemas.admin_order import (
     CourierOut,
     OrderDeliveryIn,
     OrderLineIn,
+    OrderLineUpdateIn,
     OrderListOutAdmin,
+    OrderMarkupIn,
     OrderOutManager,
     OrderStatusIn,
 )
@@ -67,6 +69,37 @@ async def add_line(
     service: AdminOrderService = Depends(get_admin_order_service),
 ):
     return await service.add_line(order_id=order_id, data=data, user_id=user.id)
+
+
+@router.put("/orders/{order_id}/lines/{line_id}", response_model=OrderOutManager)
+async def update_line(
+    order_id: int,
+    line_id: int,
+    data: OrderLineUpdateIn,
+    user: CurrentUser = Depends(require_staff),
+    service: AdminOrderService = Depends(get_admin_order_service),
+):
+    return await service.update_line(order_id=order_id, line_id=line_id, data=data, user_id=user.id)
+
+
+@router.delete("/orders/{order_id}/lines/{line_id}", response_model=OrderOutManager)
+async def remove_line(
+    order_id: int,
+    line_id: int,
+    user: CurrentUser = Depends(require_staff),
+    service: AdminOrderService = Depends(get_admin_order_service),
+):
+    return await service.remove_line(order_id=order_id, line_id=line_id, user_id=user.id)
+
+
+@router.put("/orders/{order_id}/markup", response_model=OrderOutManager)
+async def set_markup(
+    order_id: int,
+    data: OrderMarkupIn,
+    user: CurrentUser = Depends(require_staff),
+    service: AdminOrderService = Depends(get_admin_order_service),
+):
+    return await service.set_markup(order_id=order_id, markup_percent=data.markup_percent, user_id=user.id)
 
 
 @router.get("/couriers/", response_model=list[CourierOut], dependencies=[Depends(require_staff)])

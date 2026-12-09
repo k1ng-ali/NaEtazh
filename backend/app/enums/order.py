@@ -57,3 +57,9 @@ class OrderEventActionEnum(str, Enum):
     problem = "problem"
     # Менеджер добавил товар в заказ
     line_added = "line_added"
+    # Менеджер изменил количество или цену строки
+    line_changed = "line_changed"
+    # Менеджер убрал товар из заказа
+    line_removed = "line_removed"
+    # Менеджер задал наценку на заказ и пересчитал цены
+    markup = "markup"

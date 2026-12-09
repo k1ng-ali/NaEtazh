@@ -6,6 +6,7 @@ import type {
   OrderAdmin,
   OrderFilters,
   OrderLinePayload,
+  OrderLineUpdatePayload,
   OrderMoney,
   OrderRowList,
 } from './types'
@@ -23,6 +24,13 @@ export const useStaffOrdersApi = () => {
       http<OrderAdmin>(`/manager/orders/${id}/delivery`, { method: 'PUT', body: payload }),
     addLine: (id: number, payload: OrderLinePayload) =>
       http<OrderAdmin>(`/manager/orders/${id}/lines`, { method: 'POST', body: payload }),
+    updateLine: (id: number, lineId: number, payload: OrderLineUpdatePayload) =>
+      http<OrderAdmin>(`/manager/orders/${id}/lines/${lineId}`, { method: 'PUT', body: payload }),
+    removeLine: (id: number, lineId: number) =>
+      http<OrderAdmin>(`/manager/orders/${id}/lines/${lineId}`, { method: 'DELETE' }),
+    // null: снять наценку и вернуть цены витрины
+    setMarkup: (id: number, markupPercent: string | null) =>
+      http<OrderAdmin>(`/manager/orders/${id}/markup`, { method: 'PUT', body: { markup_percent: markupPercent } }),
     listCouriers: () => http<Courier[]>('/manager/couriers/'),
 
     // ── Только владелец: расходы и прибыль ──
