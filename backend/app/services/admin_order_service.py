@@ -362,7 +362,9 @@ class AdminOrderService:
 
         if markup_percent is None:
             products = await self.repo.get_products(list({line.product_id for line in lines}))
-            prices = {line.id: products[line.product_id].price for line in lines if line.product_id in products}
+            prices = {
+                line.id: products[line.product_id].price for line in lines if line.product_id in products
+            }
         else:
             prices = {
                 line_id: calc_sale_price(cost, markup_percent, ZERO)
@@ -445,9 +447,7 @@ class AdminOrderService:
         Сначала то, что брали у партнёра: свой склад выгоднее. Резерв склада снимается.
         """
         rows = await self.repo.get_line_allocations_for_update(line)
-        rows.sort(
-            key=lambda row: (row[0].source_type == AllocationSourceEnum.warehouse.value, -row[0].id)
-        )
+        rows.sort(key=lambda row: (row[0].source_type == AllocationSourceEnum.warehouse.value, -row[0].id))
         remaining = quantity
         for allocation, stock in rows:
             if remaining <= 0:

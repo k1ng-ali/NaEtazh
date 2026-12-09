@@ -313,7 +313,10 @@ async def test_edit_line_of_other_order_is_404():
 
 async def test_markup_reprices_lines_by_average_cost():
     # 2 по 400 со склада и 2 по 430 у партнёра: средняя 415, +10% = 456.5 → 457
-    rows = [(alloc(1, "warehouse", "2", "400", warehouse_id=2), None), (alloc(2, "supplier", "2", "430"), None)]
+    rows = [
+        (alloc(1, "warehouse", "2", "400", warehouse_id=2), None),
+        (alloc(2, "supplier", "2", "430"), None),
+    ]
     service, order, line = make_edit_service(rows=rows)
 
     await service.set_markup(order_id=1, markup_percent=Decimal("10"), user_id=3)

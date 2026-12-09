@@ -109,9 +109,11 @@ class OrderRepository(BaseRepository):
         return [
             (
                 allocation,
-                stocks.get(allocation.warehouse_id)
-                if allocation.source_type == AllocationSourceEnum.warehouse.value
-                else None,
+                (
+                    stocks.get(allocation.warehouse_id)
+                    if allocation.source_type == AllocationSourceEnum.warehouse.value
+                    else None
+                ),
             )
             for allocation in allocations
         ]
