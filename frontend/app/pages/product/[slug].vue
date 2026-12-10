@@ -74,9 +74,11 @@ useSeo({
   image: () => images.value[0],
 })
 
+// «Под заказ» для Google тоже InStock: товар есть у партнёра и заказ принимаем сейчас.
+// PreOrder значит «ещё не вышел в продажу», а фид Merchant Center отдаёт in_stock, и они должны совпадать
 const SCHEMA_AVAILABILITY = {
   in_stock: 'https://schema.org/InStock',
-  on_order: 'https://schema.org/PreOrder',
+  on_order: 'https://schema.org/InStock',
   unavailable: 'https://schema.org/OutOfStock',
 } as const
 

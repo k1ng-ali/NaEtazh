@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.deps.services import get_catalog_service
 from app.schemas.catalog import CategoryOut, ProductDetailOut, ProductListOut
@@ -21,6 +21,12 @@ async def list_products(
     service: CatalogService = Depends(get_catalog_service),
 ):
     return await service.list_products(category_slug=category, search=search, skip=skip, limit=limit)
+
+
+@router.get("/feeds/google.xml", response_class=Response)
+async def google_feed(service: CatalogService = Depends(get_catalog_service)):
+    """Фид Google Merchant Center. Сайт отдаёт его с кэшем по адресу /google-feed.xml."""
+    return Response(content=await service.google_feed(), media_type="application/xml")
 
 
 @router.get("/products/{slug}", response_model=ProductDetailOut)

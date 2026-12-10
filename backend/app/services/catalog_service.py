@@ -1,6 +1,8 @@
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.core.google_feed import FeedProduct, build_google_feed
 from app.enums.availability import AvailabilityEnum
 from app.repositories.catalog_repo import CatalogRepository
 from app.repositories.order_repo import OrderRepository
@@ -81,6 +83,34 @@ class CatalogService:
         return ProductDetailOut(
             **out.model_dump(), description_html=product.description_html, availability=availability
         )
+
+    async def google_feed(self) -> bytes:
+        """Фид Merchant Center: все товары витрины с фото, ценой и путём разделов."""
+        categories = {category.id: category for category in await self.repo.get_active_categories()}
+        products = await self.repo.get_all_published_products()
+        items = []
+        for product, out in zip(products, await self._with_pictures(products), strict=True):
+            path, current, seen = [], categories.get(product.category_id), set()
+            while current is not None and current.id not in seen:
+                seen.add(current.id)
+                path.append(current.name)
+                current = categories.get(current.parent_id) if current.parent_id is not None else None
+            brand = product.attributes.get("Бренд")
+            items.append(
+                FeedProduct(
+                    id=product.id,
+                    name=product.name,
+                    slug=product.slug,
+                    price=product.price,
+                    images=out.images,
+                    description=product.description,
+                    description_html=product.description_html,
+                    brand=brand if isinstance(brand, str) and brand else None,
+                    category_path=path[::-1],
+                    weight_kg=product.weight_kg,
+                )
+            )
+        return build_google_feed(items, site_url=settings.SITE_URL)
 
     async def _with_pictures(self, products: list) -> list[ProductOut]:
         """

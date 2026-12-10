@@ -207,6 +207,13 @@ class CatalogRepository(BaseRepository):
         )
         return list(result.scalars().all()), total.scalar() or 0
 
+    async def get_all_published_products(self) -> list[Product]:
+        """Весь каталог, который можно купить, для фида Google."""
+        result = await self.db.execute(
+            select(Product).where(*visible_product_conditions()).order_by(Product.id)
+        )
+        return list(result.scalars().all())
+
     async def get_partner_pictures(self, product_ids: list[int]) -> dict[int, str]:
         """Фото поставщика для товаров, у которых ещё нет своего фото."""
         if not product_ids:
